@@ -14,6 +14,11 @@ MAX_REDIRECTS = 5
 MAX_RESPONSE_BYTES = 25 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 30.0
 
+# IPv6 prefixes whose low 32 bits embed an IPv4 destination: the NAT64
+# well-known prefix (RFC 6052) and the deprecated IPv4-compatible form.
+_NAT64_WELL_KNOWN_NETWORK = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV4_COMPATIBLE_NETWORK = ipaddress.IPv6Network("::/96")
+
 
 @dataclass
 class PublicUrlResponse:
@@ -52,6 +57,39 @@ def _validate_url_syntax(url: str) -> tuple[str, int]:
     return parsed.hostname, port
 
 
+def _embedded_ipv4(
+    address: ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
+    """Return the IPv4 destination embedded in an IPv6 transition address."""
+    if address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    if address.sixtofour is not None:
+        return address.sixtofour
+    if address in _NAT64_WELL_KNOWN_NETWORK or address in _IPV4_COMPATIBLE_NETWORK:
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return None
+
+
+def _is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if not ip.is_global:
+        return False
+    if ip.version == 6:
+        # Teredo tunnels traffic to an obfuscated client address, so there
+        # is no single embedded destination to validate; reject it outright
+        # (the TypeScript fetcher rejects it via its range check too).
+        if ip.teredo is not None:
+            return False
+        embedded = _embedded_ipv4(ip)
+        # is_global describes the IPv6 wrapper, not the IPv4 destination a
+        # transition mechanism will actually reach. Reject when that
+        # destination is not public (for example NAT64 embedding
+        # 169.254.169.254, whose wrapper reports global).
+        if embedded is not None and not embedded.is_global:
+            return False
+    return True
+
+
 async def _resolve_public_addresses(
     hostname: str, port: int
 ) -> list[tuple[str, int]]:
@@ -85,8 +123,7 @@ async def _resolve_public_addresses(
                 addresses.append(entry)
 
     if not addresses or any(
-        not ipaddress.ip_address(address).is_global
-        for address, _family in addresses
+        not _is_public_address(address) for address, _family in addresses
     ):
         raise ValueError("Invalid URL: private/internal IP addresses are not allowed")
 
