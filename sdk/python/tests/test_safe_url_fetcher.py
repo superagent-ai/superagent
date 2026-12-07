@@ -20,6 +20,17 @@ from safety_agent.utils.safe_url_fetcher import (
         "http://[::1]/admin",
         "http://[fc00::1]/internal",
         "http://[fe80::1]/internal",
+        # IPv6 transition forms embedding a non-public IPv4 destination.
+        # ipaddress.is_global describes the IPv6 wrapper (for example the
+        # NAT64 well-known prefix reports global), so these passed before
+        # the embedded IPv4 address was validated as well.
+        "http://[::ffff:127.0.0.1]/admin",
+        "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+        "http://[64:ff9b::127.0.0.1]/admin",
+        "http://[64:ff9b::10.0.0.1]/internal",
+        "http://[2002:7f00:1::]/admin",
+        "http://[::169.254.169.254]/latest/meta-data/",
+        "http://[::127.0.0.1]/admin",
     ],
 )
 async def test_blocks_non_public_destinations(url):
@@ -48,6 +59,44 @@ async def test_blocks_hostname_when_any_dns_result_is_non_public():
             match="private/internal IP addresses are not allowed",
         ):
             await _resolve_public_addresses("mixed.example", 443)
+
+
+async def test_blocks_hostname_resolving_to_embedded_private_ipv4():
+    loop = MagicMock()
+    loop.getaddrinfo = AsyncMock(
+        return_value=[
+            (
+                socket.AF_INET6,
+                socket.SOCK_STREAM,
+                6,
+                "",
+                ("64:ff9b::a9fe:a9fe", 443, 0, 0),
+            ),
+        ]
+    )
+
+    with patch(
+        "safety_agent.utils.safe_url_fetcher.asyncio.get_running_loop",
+        return_value=loop,
+    ):
+        with pytest.raises(
+            ValueError,
+            match="private/internal IP addresses are not allowed",
+        ):
+            await _resolve_public_addresses("nat64.example", 443)
+
+
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "64:ff9b::808:808",
+        "::ffff:8.8.8.8",
+    ],
+)
+async def test_allows_transition_addresses_embedding_public_ipv4(hostname):
+    addresses = await _resolve_public_addresses(hostname, 443)
+
+    assert addresses
 
 
 async def test_validates_private_redirect_targets():
