@@ -267,6 +267,52 @@ class TestGuardErrors:
         with pytest.raises(RuntimeError, match="Failed to parse guard response"):
             await client.guard(input="Test", model="openai/gpt-4o-mini")
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            '{"reasoning": "ok", "violation_types": [], "cwe_codes": []}',
+            '{"classification": "blocked", "reasoning": "ok", "violation_types": [], "cwe_codes": []}',
+            '{"classification": "PASS", "reasoning": "ok", "violation_types": [], "cwe_codes": []}',
+        ],
+    )
+    async def test_missing_or_invalid_classification_raises(
+        self, mock_call_provider, content
+    ):
+        mock_call_provider.return_value = AnalysisResponse(
+            id="mock-id",
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            choices=[
+                AnalysisResponseChoice(
+                    index=0,
+                    message=ChatMessage(role="assistant", content=content),
+                    finish_reason="stop",
+                )
+            ],
+        )
+        client = create_client(api_key="test-key")
+
+        with pytest.raises(RuntimeError, match="Failed to parse guard response"):
+            await client.guard(input="Test", model="openai/gpt-4o-mini")
+
+    async def test_image_missing_classification_raises(self, mock_call_provider):
+        content = '{"reasoning": "ok", "violation_types": [], "cwe_codes": []}'
+        mock_call_provider.return_value = AnalysisResponse(
+            id="mock-id",
+            usage=TokenUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            choices=[
+                AnalysisResponseChoice(
+                    index=0,
+                    message=ChatMessage(role="assistant", content=content),
+                    finish_reason="stop",
+                )
+            ],
+        )
+        client = create_client(api_key="test-key")
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+        with pytest.raises(RuntimeError, match="Failed to parse guard response"):
+            await client.guard(input=png_bytes, model="openai/gpt-4o-mini")
+
     async def test_markdown_wrapped_json(self, mock_call_provider):
         wrapped = '```json\n{"classification":"pass","reasoning":"ok","violation_types":[],"cwe_codes":[]}\n```'
         mock_call_provider.return_value = AnalysisResponse(
