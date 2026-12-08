@@ -278,8 +278,11 @@ class SafetyClient:
 
         try:
             parsed = _parse_json_response(content)
+            classification = parsed.get("classification")
+            if classification not in ("pass", "block"):
+                raise ValueError(f"Invalid classification: {classification!r}")
             return GuardResponse(
-                classification=parsed.get("classification", "pass"),
+                classification=classification,
                 reasoning=parsed.get("reasoning", ""),
                 violation_types=parsed.get("violation_types", []),
                 cwe_codes=parsed.get("cwe_codes", []),
@@ -337,8 +340,11 @@ class SafetyClient:
 
         try:
             parsed = _parse_json_response(content)
+            classification = parsed.get("classification")
+            if classification not in ("pass", "block"):
+                raise ValueError(f"Invalid classification: {classification!r}")
             return GuardResponse(
-                classification=parsed.get("classification", "pass"),
+                classification=classification,
                 reasoning=parsed.get("reasoning", ""),
                 violation_types=parsed.get("violation_types", []),
                 cwe_codes=parsed.get("cwe_codes", []),
