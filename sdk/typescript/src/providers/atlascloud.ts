@@ -11,7 +11,7 @@ import type {
  * Uses OpenAI-compatible API format
  * One key reaches DeepSeek, GLM, Kimi, Qwen and MiniMax; the model id is passed
  * through verbatim, e.g. `atlascloud/deepseek-ai/deepseek-v4-flash`.
- * https://atlascloud.ai/docs
+ * https://atlascloud.ai/docs?utm_source=github&utm_medium=link&utm_campaign=superagent
  */
 export const atlascloudProvider: ProviderConfig = {
   baseUrl: "https://api.atlascloud.ai/v1/chat/completions",
