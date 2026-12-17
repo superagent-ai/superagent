@@ -1085,6 +1085,11 @@ export interface GuardOptions {
   fallbackModel?: SupportedModel;
   /** Characters per chunk. Default: 8000. Set to 0 to disable chunking. */
   chunkSize?: number;
+  /**
+   * Maximum number of chunk/page provider requests to run concurrently.
+   * Must be a positive integer. Defaults to unlimited (all chunks/pages at once).
+   */
+  maxConcurrency?: number;
 }
 
 /**

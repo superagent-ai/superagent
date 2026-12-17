@@ -122,6 +122,7 @@ if (result.classification === "block") {
 | `fallbackModel` | `string` | No | - | Backup model used when primary returns 429/500/502/503 |
 | `systemPrompt` | `string` | No | - | Custom system prompt |
 | `chunkSize` | `number` | No | `8000` | Characters per chunk (0 to disable) |
+| `maxConcurrency` | `number` | No | unlimited | Max concurrent chunk/page provider requests (positive integer) |
 
 ### Response
 

@@ -223,6 +223,35 @@ describe("Guard - File/URL Input", () => {
       expect(mockCallProvider).toHaveBeenCalledTimes(2);
     });
 
+    it("should limit concurrent provider requests for PDF pages", async () => {
+      mockProcessInput.mockResolvedValueOnce({
+        type: "pdf",
+        pages: ["p1", "p2", "p3", "p4", "p5", "p6"],
+        mimeType: "application/pdf",
+      });
+
+      let inFlight = 0;
+      let maxInFlight = 0;
+      mockCallProvider.mockImplementation(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return guardResponse("pass");
+      });
+
+      const client = createClient({ apiKey: "test-key" });
+      const response = await client.guard({
+        input: "https://example.com/doc.pdf",
+        model: "openai/gpt-4o-mini",
+        maxConcurrency: 2,
+      });
+
+      expect(response.classification).toBe("pass");
+      expect(mockCallProvider).toHaveBeenCalledTimes(6);
+      expect(maxInFlight).toBeLessThanOrEqual(2);
+    });
+
     it("should return pass for empty PDF", async () => {
       mockProcessInput.mockResolvedValueOnce({
         type: "pdf",
