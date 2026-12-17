@@ -457,7 +457,7 @@ class TestGuardMaxConcurrency:
         assert mock_call_provider.call_count > 2
         assert max_in_flight <= 2
 
-    @pytest.mark.parametrize("value", [0, -1])
+    @pytest.mark.parametrize("value", [0, -1, 1.5])
     async def test_invalid_max_concurrency_raises(
         self, mock_call_provider, value
     ):

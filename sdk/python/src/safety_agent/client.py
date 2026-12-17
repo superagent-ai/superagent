@@ -436,7 +436,9 @@ class SafetyClient:
             raise ValueError(f"chunk_size must be non-negative, got {chunk_size}")
 
         # Validate max_concurrency is a positive integer when provided
-        if max_concurrency is not None and max_concurrency < 1:
+        if max_concurrency is not None and (
+            not isinstance(max_concurrency, int) or max_concurrency < 1
+        ):
             raise ValueError(
                 f"max_concurrency must be a positive integer, got {max_concurrency}"
             )
