@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 import re
-from typing import Any
+from typing import Any, Coroutine
 
 import httpx
 
@@ -103,6 +103,35 @@ def _aggregate_guard_results(results: list[GuardResponse]) -> GuardResponse:
             total_tokens=sum(r.usage.total_tokens for r in results),
         ),
     )
+
+
+async def _gather_guard_results(
+    coros: list[Coroutine[Any, Any, GuardResponse]],
+    max_concurrency: int | None,
+) -> list[GuardResponse]:
+    """
+    Run guard coroutines with bounded concurrency, preserving result order.
+
+    Args:
+        coros: Guard coroutines to run
+        max_concurrency: Maximum number of in-flight coroutines (positive
+            integer), or None for unlimited (like asyncio.gather)
+
+    Returns:
+        Results in the same order as `coros`
+    """
+    if max_concurrency is None:
+        return list(await asyncio.gather(*coros))
+
+    semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def _bounded(
+        coro: Coroutine[Any, Any, GuardResponse],
+    ) -> GuardResponse:
+        async with semaphore:
+            return await coro
+
+    return list(await asyncio.gather(*[_bounded(c) for c in coros]))
 
 
 def _parse_json_response(content: str) -> dict[str, Any]:
@@ -355,6 +384,7 @@ class SafetyClient:
         fallback_model: str | None = None,
         system_prompt: str | None = None,
         chunk_size: int = 8000,
+        max_concurrency: int | None = None,
         # Also accept GuardOptions-style kwargs
         **kwargs: Any,
     ) -> GuardResponse:
@@ -368,6 +398,7 @@ class SafetyClient:
 
         For text inputs, automatically chunks large inputs and processes them in parallel.
         Uses OR logic: blocks if ANY chunk is classified as "block".
+        Concurrency can be bounded per call via `max_concurrency`.
 
         Args:
             input: The input to analyze - text, URL, or bytes
@@ -375,6 +406,8 @@ class SafetyClient:
             fallback_model: Fallback model when the primary returns a retryable error (429/500/502/503)
             system_prompt: Optional custom system prompt
             chunk_size: Characters per chunk. Default: 8000. Set to 0 to disable chunking.
+            max_concurrency: Maximum number of chunk/page provider requests to run
+                concurrently. Must be a positive integer. Defaults to None (unlimited).
 
         Returns:
             Response with classification result and token usage
@@ -387,6 +420,7 @@ class SafetyClient:
             fallback_model = fallback_model or options.fallback_model
             system_prompt = system_prompt or options.system_prompt
             chunk_size = options.chunk_size
+            max_concurrency = options.max_concurrency
 
         # Handle input passed via kwargs
         if input is None:
@@ -400,6 +434,14 @@ class SafetyClient:
         # Validate chunk_size is non-negative
         if chunk_size < 0:
             raise ValueError(f"chunk_size must be non-negative, got {chunk_size}")
+
+        # Validate max_concurrency is a positive integer when provided
+        if max_concurrency is not None and (
+            not isinstance(max_concurrency, int) or max_concurrency < 1
+        ):
+            raise ValueError(
+                f"max_concurrency must be a positive integer, got {max_concurrency}"
+            )
 
         # Process the input (handle URLs, bytes, etc.)
         processed = await process_input(input)
@@ -426,12 +468,13 @@ class SafetyClient:
                     ),
                 )
 
-            # Analyze each page in parallel
-            results = await asyncio.gather(
-                *[
+            # Analyze each page in parallel, bounded by max_concurrency when set
+            results = await _gather_guard_results(
+                [
                     self._guard_single_text(page_text, system_prompt, model, fallback_model)
                     for page_text in non_empty_pages
-                ]
+                ],
+                max_concurrency,
             )
 
             # Aggregate with OR logic
@@ -448,13 +491,14 @@ class SafetyClient:
             self._post_usage(result.usage)
             return result
 
-        # Chunk and process in parallel
+        # Chunk and process in parallel, bounded by max_concurrency when set
         chunks = _chunk_text(text, chunk_size)
-        results = await asyncio.gather(
-            *[
+        results = await _gather_guard_results(
+            [
                 self._guard_single_text(chunk, system_prompt, model, fallback_model)
                 for chunk in chunks
-            ]
+            ],
+            max_concurrency,
         )
 
         # Aggregate with OR logic

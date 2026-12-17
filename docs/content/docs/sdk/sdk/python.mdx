@@ -119,6 +119,7 @@ if result.classification == "block":
 | `fallback_model` | `str` | No | - | Backup model used when primary returns 429/500/502/503 |
 | `system_prompt` | `str` | No | - | Custom system prompt |
 | `chunk_size` | `int` | No | `8000` | Characters per chunk (0 to disable) |
+| `max_concurrency` | `int \| None` | No | `None` | Max concurrent chunk/page provider requests (positive integer) |
 
 ### Response
 

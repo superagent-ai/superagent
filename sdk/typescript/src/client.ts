@@ -62,6 +62,40 @@ function chunkText(text: string, chunkSize: number): string[] {
 }
 
 /**
+ * Run an async function over each item with bounded concurrency,
+ * preserving the original result order.
+ * When `limit` is undefined, all items are started at once (like Promise.all).
+ * @param items The items to process
+ * @param limit Maximum number of in-flight tasks (positive integer), or undefined for unlimited
+ * @param fn The async function to apply to each item
+ * @returns Results in the same order as `items`
+ */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number | undefined,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (limit === undefined) {
+    return Promise.all(items.map((item) => fn(item)));
+  }
+
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await fn(items[index]);
+      }
+    }),
+  );
+
+  return results;
+}
+
+/**
  * Aggregate multiple guard results using OR logic
  * Block if ANY chunk is blocked, merge all violations
  */
@@ -590,6 +624,7 @@ export class SafetyClient {
    *
    * For text inputs, automatically chunks large inputs and processes them in parallel.
    * Uses OR logic: blocks if ANY chunk is classified as "block".
+   * Concurrency can be bounded per call via `maxConcurrency`.
    * @param options Guard options including input, model, and optional additional instructions
    * @returns Response with classification result and token usage
    */
@@ -600,11 +635,22 @@ export class SafetyClient {
       model = DEFAULT_GUARD_MODEL,
       fallbackModel,
       chunkSize = 8000,
+      maxConcurrency,
     } = options;
 
     // Validate chunkSize is non-negative
     if (chunkSize < 0) {
       throw new Error(`chunkSize must be non-negative, got ${chunkSize}`);
+    }
+
+    // Validate maxConcurrency is a positive integer when provided
+    if (
+      maxConcurrency !== undefined &&
+      (!Number.isInteger(maxConcurrency) || maxConcurrency < 1)
+    ) {
+      throw new Error(
+        `maxConcurrency must be a positive integer, got ${maxConcurrency}`,
+      );
     }
 
     // Process the input (handle URLs, Blobs, etc.)
@@ -636,11 +682,12 @@ export class SafetyClient {
         return emptyResult;
       }
 
-      // Analyze each page in parallel (similar to chunking strategy)
-      const results = await Promise.all(
-        nonEmptyPages.map((pageText) =>
+      // Analyze each page in parallel, bounded by maxConcurrency when set
+      const results = await mapWithConcurrency(
+        nonEmptyPages,
+        maxConcurrency,
+        (pageText) =>
           this.guardSingleText(pageText, systemPrompt, model, fallbackModel),
-        ),
       );
 
       // Aggregate with OR logic - block if ANY page contains violation
@@ -659,10 +706,12 @@ export class SafetyClient {
       return result;
     }
 
-    // Chunk and process in parallel
+    // Chunk and process in parallel, bounded by maxConcurrency when set
     const chunks = chunkText(text, chunkSize);
-    const results = await Promise.all(
-      chunks.map((chunk) => this.guardSingleText(chunk, systemPrompt, model, fallbackModel)),
+    const results = await mapWithConcurrency(
+      chunks,
+      maxConcurrency,
+      (chunk) => this.guardSingleText(chunk, systemPrompt, model, fallbackModel),
     );
 
     // Aggregate with OR logic

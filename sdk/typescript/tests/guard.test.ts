@@ -280,6 +280,124 @@ describe("Guard", () => {
     });
   });
 
+  describe("maxConcurrency", () => {
+    function blockResponse(
+      reasoning: string,
+      violation: string,
+    ): AnalysisResponse {
+      return {
+        id: "mock-id",
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                classification: "block",
+                reasoning,
+                violation_types: [violation],
+                cwe_codes: [],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+      };
+    }
+
+    it("should limit concurrent chunk requests", async () => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      mockCallProvider.mockImplementation(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return guardResponse("pass");
+      });
+
+      const client = createClient({ apiKey: "test-key" });
+      const response = await client.guard({
+        input: "word ".repeat(100),
+        model: "openai/gpt-4o-mini",
+        chunkSize: 50,
+        maxConcurrency: 3,
+      });
+
+      expect(response.classification).toBe("pass");
+      const callCount = mockCallProvider.mock.calls.length;
+      expect(callCount).toBeGreaterThan(3);
+      expect(maxInFlight).toBeLessThanOrEqual(3);
+      // Token usage accounting is preserved across all chunks
+      expect(response.usage.totalTokens).toBe(150 * callCount);
+    });
+
+    it("should run all chunks at once when maxConcurrency is not set", async () => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      mockCallProvider.mockImplementation(async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return guardResponse("pass");
+      });
+
+      const client = createClient({ apiKey: "test-key" });
+      await client.guard({
+        input: "word ".repeat(100),
+        model: "openai/gpt-4o-mini",
+        chunkSize: 50,
+      });
+
+      const callCount = mockCallProvider.mock.calls.length;
+      expect(callCount).toBeGreaterThan(3);
+      // Unlimited default: every chunk starts before any completes
+      expect(maxInFlight).toBe(callCount);
+    });
+
+    it("should preserve chunk order regardless of completion order", async () => {
+      let callIndex = 0;
+      mockCallProvider.mockImplementation(async () => {
+        const idx = callIndex++;
+        // Resolve later-dispatched chunks first
+        await new Promise((resolve) => setTimeout(resolve, (10 - idx) * 5));
+        return blockResponse(`chunk-${idx}`, `v${idx}`);
+      });
+
+      const client = createClient({ apiKey: "test-key" });
+      const response = await client.guard({
+        input: "aaaa bbbb cccc dddd eeee",
+        model: "openai/gpt-4o-mini",
+        chunkSize: 9,
+        maxConcurrency: 2,
+      });
+
+      expect(mockCallProvider.mock.calls.length).toBe(4);
+      expect(response.classification).toBe("block");
+      expect(response.reasoning).toBe("chunk-0 chunk-1 chunk-2 chunk-3");
+      expect(response.violation_types).toEqual(["v0", "v1", "v2", "v3"]);
+    });
+
+    it.each([0, -1, 1.5])(
+      "should throw for invalid maxConcurrency %s",
+      async (value) => {
+        const client = createClient({ apiKey: "test-key" });
+
+        await expect(
+          client.guard({
+            input: "Test",
+            model: "openai/gpt-4o-mini",
+            maxConcurrency: value,
+          }),
+        ).rejects.toThrow("maxConcurrency must be a positive integer");
+
+        expect(mockCallProvider).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe("structured output", () => {
     it("should pass responseFormat for OpenAI models", async () => {
       mockCallProvider.mockResolvedValueOnce(guardResponse("pass"));
