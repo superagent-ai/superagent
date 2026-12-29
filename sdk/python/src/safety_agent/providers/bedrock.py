@@ -6,7 +6,7 @@ import hashlib
 import hmac
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from ..types import ChatMessage, AnalysisResponse, TokenUsage, AnalysisResponseChoice
 from ..schemas import ResponseFormat
@@ -63,7 +63,8 @@ class BedrockProvider:
         # Parse URL
         parsed = urlparse(url)
         host = parsed.netloc
-        canonical_uri = parsed.path or "/"
+        # SigV4 signs the URI-encoded path, so ":" in a model ID becomes "%3A"
+        canonical_uri = quote(parsed.path or "/", safe="/-_.~")
 
         # Create canonical request
         canonical_querystring = ""
